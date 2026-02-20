@@ -1,0 +1,13 @@
+judgment-hour:
+  enabled: true
+  # Время начала в формате HH:mm
+  start-time: "20:00"
+  # Длительность в минутах
+  duration-minutes: 60
+  # Часовой пояс (например: Europe/Moscow, UTC, Europe/Kiev)
+  timezone: "Europe/Moscow"
+  messages:
+    announce-5min: "&8[&c&lСудный час&8] &fНачнётся через &c5 минут&f!"
+    announce-1min: "&8[&c&lСудный час&8] &fНачнётся через &c1 минуту&f!"
+    announce-start: "&4&l[СУДНЫЙ ЧАС] &cНАЧАЛСЯ! PVP включён во всех регионах!"
+    announce-end: "&8[&a&lСудный час&8] &fЗакончился. PVP отключён во всех регионах."
