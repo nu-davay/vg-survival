@@ -33,20 +33,21 @@ public final class VotingMenu {
     /**
      * Open the voting menu for {@code player}.
      *
-     * @param session      the current voting session; must be in OPEN state
-     * @param votedEventId the eventId the player already voted for, or {@code null}
+     * @param session       the current voting session
+     * @param votedEventId  the eventId the player already voted for, or {@code null}
+     * @param requiredVotes votes needed to launch an event
      */
-    public static void open(Player player, VotingSession session, String votedEventId) {
+    public static void open(Player player, VotingSession session, String votedEventId, int requiredVotes) {
         List<VoteOption> options = session.getOptions();
         int size = Math.max(9, ((options.size() / 9) + 1) * 9);
         Inventory inv = Bukkit.createInventory(null, size, TITLE_PREFIX + "Ивенты");
 
         boolean voted = votedEventId != null;
         for (int i = 0; i < options.size(); i++) {
-            VoteOption opt  = options.get(i);
+            VoteOption opt   = options.get(i);
             int        votes = session.getVoteCount(opt.eventId());
             boolean    mine  = isVotedFor(votedEventId, opt.eventId());
-            inv.setItem(i, buildOptionItem(opt, votes, voted, mine));
+            inv.setItem(i, buildOptionItem(opt, votes, voted, mine, requiredVotes));
         }
 
         // Fill remaining slots with glass pane
@@ -58,7 +59,8 @@ public final class VotingMenu {
 
     // -------------------------------------------------------------------------
 
-    static ItemStack buildOptionItem(VoteOption opt, int votes, boolean playerAlreadyVoted, boolean isVotedFor) {
+    static ItemStack buildOptionItem(VoteOption opt, int votes, boolean playerAlreadyVoted,
+                                     boolean isVotedFor, int requiredVotes) {
         ItemStack item = new ItemStack(opt.icon() != null ? opt.icon() : Material.PAPER);
         ItemMeta  meta = item.getItemMeta();
         if (meta == null) return item;
@@ -68,7 +70,7 @@ public final class VotingMenu {
         List<String> lore = new ArrayList<>();
         lore.add(ColorUtil.colorize("&7" + opt.description()));
         lore.add("");
-        lore.add(ColorUtil.colorize("&fГолосов: &a" + votes));
+        lore.add(ColorUtil.colorize("&fГолосов: &a" + votes + " &8/ &e" + requiredVotes + " &7нужно"));
         lore.add("");
 
         if (isVotedFor) {

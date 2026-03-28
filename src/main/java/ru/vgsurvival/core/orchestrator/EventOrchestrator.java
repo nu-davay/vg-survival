@@ -1,6 +1,7 @@
 package ru.vgsurvival.core.orchestrator;
 
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 import ru.vgsurvival.VGSurvivalPlugin;
 import ru.vgsurvival.api.event.EventContext;
@@ -12,7 +13,6 @@ import ru.vgsurvival.core.registry.EventRegistry;
 import ru.vgsurvival.core.reward.RewardService;
 import ru.vgsurvival.core.storage.OrchestratorSnapshot;
 import ru.vgsurvival.core.storage.StorageService;
-import ru.vgsurvival.core.voting.VotingResult;
 import ru.vgsurvival.core.voting.VotingSession;
 import ru.vgsurvival.api.storage.PlayerSessionStat;
 import ru.vgsurvival.util.ColorUtil;
@@ -24,20 +24,21 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 /**
  * Central engine that drives the full event lifecycle.
  *
- * Cycle (repeats continuously):
- * <pre>
- *   IDLE → VOTING (players vote) → PREPARING (event prepares) →
- *   RUNNING (event active) → COOLDOWN → IDLE …
- * </pre>
+ * Voting is always active while in IDLE phase — no timer, no periodic announcements.
+ * An event launches when {@code threshold-percent} of online players vote for one option.
+ * After an event finishes there is a short cooldown, then voting resets.
  *
- * On plugin restart the orchestrator restores cooldowns from the saved snapshot
- * and starts a fresh voting window after the configured initial delay.
+ * <pre>
+ *   IDLE (voting active) → (threshold reached) → PREPARING → RUNNING → COOLDOWN → IDLE …
+ * </pre>
  */
 public final class EventOrchestrator {
 
@@ -48,10 +49,11 @@ public final class EventOrchestrator {
     private final Logger           log;
 
     private OrchestratorPhase phase         = OrchestratorPhase.IDLE;
-    private VotingSession     currentVoting;
-    private EventRunner       currentRunner;
-    private String            lastEventId;
-    private BukkitTask        scheduledTask;
+    private Instant            cooldownEndsAt;
+    private VotingSession      currentVoting;
+    private EventRunner        currentRunner;
+    private String             lastEventId;
+    private BukkitTask         scheduledTask;
 
     public EventOrchestrator(VGSurvivalPlugin plugin,
                              EventRegistry    registry,
@@ -71,9 +73,10 @@ public final class EventOrchestrator {
     /** Called once on plugin enable (after all events are registered). */
     public void start() {
         restoreFromSnapshot();
-        long initialDelay = plugin.getConfig().getLong("events.initial-delay-seconds", 10L);
-        scheduleTask(initialDelay * 20L, this::beginVoting);
-        log.info("[Orchestrator] Started. First voting in " + initialDelay + "s.");
+        if (phase == OrchestratorPhase.IDLE) {
+            initVotingSession();
+        }
+        log.info("[Orchestrator] Started. Voting is always active via /event vote.");
     }
 
     /** Called on plugin disable — stops all tasks and saves state. */
@@ -88,84 +91,67 @@ public final class EventOrchestrator {
     }
 
     // =========================================================================
-    // Voting phase
+    // Voting
     // =========================================================================
 
-    private void beginVoting() {
-        int onlinePlayers = Bukkit.getOnlinePlayers().size();
-        List<GameEvent> eligible = registry.getEligible(onlinePlayers, lastEventId);
+    /**
+     * Cast a vote on behalf of a player.
+     * Removes offline votes, then checks the threshold — if met, the event starts immediately.
+     *
+     * @return {@code true} if the vote was accepted
+     */
+    public boolean castVote(UUID playerId, String eventId) {
+        if (currentVoting == null || phase != OrchestratorPhase.IDLE) return false;
+        boolean accepted = currentVoting.castVote(playerId, eventId);
+        if (!accepted) return false;
 
-        if (eligible.isEmpty()) {
-            log.info("[Orchestrator] No eligible events. Entering cooldown.");
-            broadcast(plugin.getConfig().getString(
-                    "events.voting.messages.no-eligible", ""));
-            beginCooldown();
-            return;
+        Bukkit.getScheduler().runTaskAsynchronously(plugin,
+                () -> storage.recordVote(playerId, eventId));
+
+        // Remove votes from players who went offline
+        Set<UUID> online = Bukkit.getOnlinePlayers().stream()
+                .map(Player::getUniqueId)
+                .collect(Collectors.toSet());
+        currentVoting.removeOfflineVotes(online);
+
+        // Check threshold
+        int required = getRequiredVotes();
+        String winner = currentVoting.checkThreshold(required);
+        if (winner != null) {
+            GameEvent event = registry.get(winner).orElse(null);
+            if (event != null) {
+                currentVoting = null;
+                startEvent(event);
+                return true;
+            }
         }
-
-        // Pick N random options
-        int optCount = plugin.getConfig().getInt("events.voting.options-count", 3);
-        List<GameEvent> options = pickRandom(eligible, optCount);
-
-        currentVoting = new VotingSession();
-        List<VoteOption> voteOptions = options.stream()
-                .map(e -> new VoteOption(
-                        e.getMeta().getId(),
-                        e.getMeta().getDisplayName(),
-                        e.getMeta().getDescription(),
-                        e.getMeta().getIcon()))
-                .toList();
-        currentVoting.open(voteOptions);
-
-        phase = OrchestratorPhase.VOTING;
-        saveSnapshotAsync();
-
-        broadcast(plugin.getConfig().getString(
-                "events.voting.messages.announce-open", ""));
-
-        int votingSecs = plugin.getConfig().getInt("events.voting.duration-seconds", 60);
-        scheduleTask(votingSecs * 20L, this::endVoting);
-
-        log.info("[Orchestrator] Voting opened. Options: " + voteOptions.stream()
-                .map(VoteOption::eventId).toList());
+        return true;
     }
 
-    private void endVoting() {
-        if (currentVoting == null) return;
-
-        VotingResult result = currentVoting.close();
-
-        // Update vote stats
-        currentVoting.getOptions().forEach(opt -> {
-            // Stats per voter are updated in castVote path — nothing to do here
-        });
-
-        if (result.winner() == null) {
-            log.info("[Orchestrator] No votes cast. Entering cooldown.");
-            currentVoting = null;
-            beginCooldown();
-            return;
+    /**
+     * Remove a player's vote (called when they disconnect).
+     * Does NOT re-check the threshold — only vote casts trigger launches.
+     */
+    public void removeOfflineVote(UUID playerId) {
+        if (currentVoting != null) {
+            currentVoting.removeVote(playerId);
         }
+    }
 
-        GameEvent winner = registry.get(result.winner()).orElse(null);
-        if (winner == null) {
-            log.warning("[Orchestrator] Winner event '" + result.winner() + "' not found. Entering cooldown.");
-            currentVoting = null;
-            beginCooldown();
-            return;
-        }
+    /** Seconds remaining in the post-event cooldown, or 0 if not in cooldown. */
+    public long getCooldownRemainingSeconds() {
+        if (cooldownEndsAt == null) return 0;
+        return Math.max(0, Duration.between(Instant.now(), cooldownEndsAt).getSeconds());
+    }
 
-        // Announce winner
-        String msg = plugin.getConfig().getString(
-                "events.voting.messages.announce-result", "");
-        if (!msg.isEmpty()) {
-            msg = msg.replace("{event}", ColorUtil.colorize(winner.getMeta().getDisplayName()))
-                     .replace("{votes}", String.valueOf(result.voteCount(result.winner())));
-            broadcast(msg);
-        }
-
-        currentVoting = null;
-        startEvent(winner);
+    /**
+     * Number of votes required to launch an event, based on online player count
+     * and the {@code events.voting.threshold-percent} config value.
+     */
+    public int getRequiredVotes() {
+        double threshold = plugin.getConfig().getDouble("events.voting.threshold-percent", 0.5);
+        int online = Bukkit.getOnlinePlayers().size();
+        return Math.max(1, (int) Math.ceil(online * threshold));
     }
 
     // =========================================================================
@@ -174,10 +160,11 @@ public final class EventOrchestrator {
 
     private void startEvent(GameEvent event) {
         phase = OrchestratorPhase.PREPARING;
+        currentVoting = null;
         saveSnapshotAsync();
 
-        EventContext ctx     = new EventContext(plugin, event);
-        currentRunner        = new EventRunner(plugin, event, ctx);
+        EventContext ctx = new EventContext(plugin, event);
+        currentRunner   = new EventRunner(plugin, event, ctx);
         currentRunner.run(() -> onEventComplete(event, ctx, false));
 
         log.info("[Orchestrator] Starting event: " + event.getMeta().getId());
@@ -187,10 +174,8 @@ public final class EventOrchestrator {
         currentRunner = null;
 
         if (!forceStopped) {
-            // Distribute rewards
             rewardService.distribute(event.buildRewards(ctx));
 
-            // Collect session stats on main thread before going async
             List<PlayerSessionStat> sessionStats = event.buildSessionStats(ctx);
 
             EventRecord record = new EventRecord(
@@ -212,7 +197,7 @@ public final class EventOrchestrator {
             });
         }
 
-        // Set event cooldown
+        // Set per-event cooldown
         Instant expiry = Instant.now().plus(event.getMeta().getCooldownDuration());
         registry.setCooldownUntil(event.getMeta().getId(), expiry);
 
@@ -228,14 +213,20 @@ public final class EventOrchestrator {
 
     private void beginCooldown() {
         phase = OrchestratorPhase.COOLDOWN;
+        currentVoting = null;
         saveSnapshotAsync();
+
         int cooldownSecs = plugin.getConfig().getInt(
-                "events.voting.cooldown-between-events-seconds", 300);
+                "events.voting.cooldown-between-events-seconds", 30);
+        cooldownEndsAt = Instant.now().plusSeconds(cooldownSecs);
+
         scheduleTask(cooldownSecs * 20L, () -> {
-            phase = OrchestratorPhase.IDLE;
-            beginVoting();
+            phase          = OrchestratorPhase.IDLE;
+            cooldownEndsAt = null;
+            initVotingSession();
         });
-        log.info("[Orchestrator] Cooldown started (" + cooldownSecs + "s).");
+
+        log.info("[Orchestrator] Cooldown started (" + cooldownSecs + "s). Voting will reset after cooldown.");
     }
 
     // =========================================================================
@@ -254,10 +245,7 @@ public final class EventOrchestrator {
         if (event == null) return false;
 
         cancelScheduled();
-        if (currentVoting != null) {
-            try { currentVoting.close(); } catch (Exception ignored) {}
-            currentVoting = null;
-        }
+        currentVoting = null;
         startEvent(event);
         return true;
     }
@@ -276,7 +264,8 @@ public final class EventOrchestrator {
     }
 
     /**
-     * Skip current cooldown / waiting period and open voting immediately.
+     * Reset all votes and reinitialize the voting session immediately.
+     * Stops any running event or cooldown first.
      */
     public void adminForceVoting() {
         cancelScheduled();
@@ -284,32 +273,37 @@ public final class EventOrchestrator {
             currentRunner.forceStop();
             currentRunner = null;
         }
-        currentVoting = null;
-        phase = OrchestratorPhase.IDLE;
-        beginVoting();
+        currentVoting  = null;
+        cooldownEndsAt = null;
+        phase          = OrchestratorPhase.IDLE;
+        initVotingSession();
     }
 
     /**
-     * Cast a vote on behalf of a player. Returns VotingSession.castVote result.
-     */
-    public boolean castVote(UUID playerId, String eventId) {
-        if (currentVoting == null) return false;
-        boolean accepted = currentVoting.castVote(playerId, eventId);
-        if (accepted) {
-            Bukkit.getScheduler().runTaskAsynchronously(plugin,
-                    () -> storage.recordVote(playerId, eventId));
-        }
-        return accepted;
-    }
-
-    /**
-     * Immediately close the current voting window and advance to event selection.
-     * @return {@code false} if no voting is currently in progress
+     * Force-launch the event with the most votes right now (bypasses threshold).
+     * Falls back to a random eligible event if no votes have been cast.
+     *
+     * @return {@code false} if no event can be launched
      */
     public boolean adminCloseVoting() {
-        if (phase != OrchestratorPhase.VOTING || currentVoting == null) return false;
-        cancelScheduled();
-        endVoting();
+        if (phase != OrchestratorPhase.IDLE) return false;
+
+        String leaderId = currentVoting != null ? currentVoting.getLeader() : null;
+
+        if (leaderId == null) {
+            // No votes — pick a random eligible event
+            int online = Bukkit.getOnlinePlayers().size();
+            List<GameEvent> eligible = registry.getEligible(online, lastEventId);
+            if (eligible.isEmpty()) return false;
+            Collections.shuffle(eligible);
+            leaderId = eligible.get(0).getMeta().getId();
+        }
+
+        GameEvent event = registry.get(leaderId).orElse(null);
+        if (event == null) return false;
+
+        currentVoting = null;
+        startEvent(event);
         return true;
     }
 
@@ -339,6 +333,39 @@ public final class EventOrchestrator {
     // Internals
     // =========================================================================
 
+    /**
+     * Build a new voting session from eligible events.
+     * Picks up to {@code events.voting.options-count} random options.
+     * Sets {@code currentVoting} to {@code null} if no eligible events exist.
+     */
+    private void initVotingSession() {
+        int online   = Bukkit.getOnlinePlayers().size();
+        List<GameEvent> eligible = registry.getEligible(online, lastEventId);
+
+        if (eligible.isEmpty()) {
+            currentVoting = null;
+            log.info("[Orchestrator] No eligible events for voting session.");
+            return;
+        }
+
+        int optCount = plugin.getConfig().getInt("events.voting.options-count", 3);
+        List<GameEvent> options = pickRandom(eligible, optCount);
+
+        VotingSession session = new VotingSession();
+        List<VoteOption> voteOptions = options.stream()
+                .map(e -> new VoteOption(
+                        e.getMeta().getId(),
+                        e.getMeta().getDisplayName(),
+                        e.getMeta().getDescription(),
+                        e.getMeta().getIcon()))
+                .toList();
+        session.setOptions(voteOptions);
+        currentVoting = session;
+
+        log.info("[Orchestrator] Voting session ready. Options: "
+                + voteOptions.stream().map(VoteOption::eventId).toList());
+    }
+
     private void restoreFromSnapshot() {
         OrchestratorSnapshot snap = storage.loadSnapshot();
         if (snap == null) return;
@@ -352,7 +379,7 @@ public final class EventOrchestrator {
                 if (expiry.isAfter(now)) {
                     registry.setCooldownUntil(id, expiry);
                     log.info("[Orchestrator] Restored cooldown for '" + id
-                            + "' — expires in " + java.time.Duration.between(now, expiry).toSeconds() + "s");
+                            + "' — expires in " + Duration.between(now, expiry).toSeconds() + "s");
                 }
             });
         }
@@ -385,13 +412,6 @@ public final class EventOrchestrator {
             scheduledTask.cancel();
         }
         scheduledTask = null;
-    }
-
-    private void broadcast(String message) {
-        if (message == null || message.isEmpty()) return;
-        Bukkit.getServer().dispatchCommand(
-                Bukkit.getServer().getConsoleSender(),
-                "cmi broadcast " + message);
     }
 
     private static <T> List<T> pickRandom(List<T> source, int count) {

@@ -4,6 +4,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 import ru.vgsurvival.api.voting.VoteOption;
 import ru.vgsurvival.core.orchestrator.EventOrchestrator;
@@ -21,6 +22,7 @@ import java.util.UUID;
  *
  * Keeps a per-player map of which eventId they voted for so the menu can
  * highlight their choice without exposing raw vote data from VotingSession.
+ * Also removes offline votes when a player quits.
  */
 public final class GuiListener implements Listener {
 
@@ -43,7 +45,8 @@ public final class GuiListener implements Listener {
 
         event.setCancelled(true); // always cancel in our menus
 
-        if (orchestrator.getPhase() != OrchestratorPhase.VOTING) return;
+        // Voting is only available when IDLE
+        if (orchestrator.getPhase() != OrchestratorPhase.IDLE) return;
 
         VotingSession session = orchestrator.getCurrentVoting();
         if (session == null) return;
@@ -66,9 +69,22 @@ public final class GuiListener implements Listener {
             playerVotes.put(playerId, chosen.eventId());
             player.sendMessage(ColorUtil.colorize(
                     "&a[Ивенты] &fВы проголосовали за &a" + chosen.displayName() + "&f!"));
-            // Refresh the menu so the voted item glows
-            refreshMenu(player, session);
+
+            // Refresh the menu if the player is still in IDLE (event didn't launch yet)
+            if (orchestrator.getPhase() == OrchestratorPhase.IDLE
+                    && orchestrator.getCurrentVoting() != null) {
+                refreshMenu(player, orchestrator.getCurrentVoting());
+            } else {
+                player.closeInventory();
+            }
         }
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        UUID uuid = event.getPlayer().getUniqueId();
+        playerVotes.remove(uuid);
+        orchestrator.removeOfflineVote(uuid);
     }
 
     /** Returns the eventId the player voted for in the current round, or {@code null}. */
@@ -80,18 +96,18 @@ public final class GuiListener implements Listener {
     // -------------------------------------------------------------------------
 
     private void refreshMenu(Player player, VotingSession session) {
-        String myVote = playerVotes.get(player.getUniqueId());
+        String myVote        = playerVotes.get(player.getUniqueId());
         List<VoteOption> options = session.getOptions();
-        int size = player.getOpenInventory().getTopInventory().getSize();
+        int size             = player.getOpenInventory().getTopInventory().getSize();
+        int requiredVotes    = orchestrator.getRequiredVotes();
 
         for (int i = 0; i < options.size(); i++) {
             VoteOption opt   = options.get(i);
             int        votes = session.getVoteCount(opt.eventId());
             boolean    mine  = opt.eventId().equals(myVote);
-            ItemStack  item  = VotingMenu.buildOptionItem(opt, votes, true, mine);
+            ItemStack  item  = VotingMenu.buildOptionItem(opt, votes, true, mine, requiredVotes);
             player.getOpenInventory().getTopInventory().setItem(i, item);
         }
-        // Refill remaining slots
         for (int i = options.size(); i < size; i++) {
             player.getOpenInventory().getTopInventory().setItem(i, VotingMenu.filler());
         }

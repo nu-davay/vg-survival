@@ -87,16 +87,38 @@ public final class PlayerCommand implements CommandExecutor, TabCompleter {
     // -------------------------------------------------------------------------
 
     private void doVote(Player player) {
-        if (orchestrator.getPhase() != OrchestratorPhase.VOTING) {
-            player.sendMessage(PREFIX + ColorUtil.colorize("&cГолосование сейчас не идёт."));
-            return;
+        OrchestratorPhase phase = orchestrator.getPhase();
+
+        switch (phase) {
+            case IDLE -> {
+                VotingSession session = orchestrator.getCurrentVoting();
+                if (session == null || session.getOptions().isEmpty()) {
+                    player.sendMessage(PREFIX + ColorUtil.colorize(
+                            "&cНет доступных ивентов — все на кулдауне."));
+                    return;
+                }
+                VotingMenu.open(player, session,
+                        guiListener.getVotedEventId(player.getUniqueId()),
+                        orchestrator.getRequiredVotes());
+            }
+            case COOLDOWN -> {
+                long secs = orchestrator.getCooldownRemainingSeconds();
+                player.sendMessage(PREFIX + ColorUtil.colorize(
+                        "&cГолосование будет доступно через &f" + secs + " сек&c."));
+            }
+            case PREPARING, RUNNING -> {
+                EventRunner runner = orchestrator.getCurrentRunner();
+                if (runner != null) {
+                    player.sendMessage(PREFIX + ColorUtil.colorize(
+                            "&cСейчас идёт ивент: &f"
+                            + runner.getEvent().getMeta().getDisplayName()
+                            + "&c. Голосование откроется после его завершения."));
+                } else {
+                    player.sendMessage(PREFIX + ColorUtil.colorize(
+                            "&cСейчас идёт ивент. Голосование недоступно."));
+                }
+            }
         }
-        VotingSession session = orchestrator.getCurrentVoting();
-        if (session == null) {
-            player.sendMessage(PREFIX + ColorUtil.colorize("&cНет активного голосования."));
-            return;
-        }
-        VotingMenu.open(player, session, guiListener.getVotedEventId(player.getUniqueId()));
     }
 
     // /event stats [player]
@@ -217,25 +239,33 @@ public final class PlayerCommand implements CommandExecutor, TabCompleter {
         OrchestratorPhase phase = orchestrator.getPhase();
 
         switch (phase) {
-            case IDLE -> player.sendMessage(PREFIX + ColorUtil.colorize(
-                    "&fОжидание следующего голосования..."));
-            case VOTING -> {
+            case IDLE -> {
                 VotingSession session = orchestrator.getCurrentVoting();
-                int votes = session != null ? session.getTotalVotes() : 0;
-                player.sendMessage(PREFIX + ColorUtil.colorize(
-                        "&fИдёт голосование! &aГолосов: &f" + votes
-                        + " &7| &e/event vote"));
+                if (session != null && !session.getOptions().isEmpty()) {
+                    int total = session.getTotalVotes();
+                    int req   = orchestrator.getRequiredVotes();
+                    player.sendMessage(PREFIX + ColorUtil.colorize(
+                            "&aГолосование активно! &fГолосов: &e" + total
+                            + " &7/ &e" + req + " нужно &7| &e/event vote"));
+                } else {
+                    player.sendMessage(PREFIX + ColorUtil.colorize(
+                            "&7Нет доступных ивентов — все на кулдауне."));
+                }
             }
             case PREPARING, RUNNING -> {
                 EventRunner runner = orchestrator.getCurrentRunner();
                 if (runner != null) {
+                    long remaining = orchestrator.getRemainingSeconds();
                     player.sendMessage(PREFIX + ColorUtil.colorize(
                             "&fТекущий ивент: &a" + runner.getEvent().getMeta().getDisplayName()
-                            + " &7(" + runner.getState() + ")"));
+                            + " &7| &fОсталось: &e" + TimeUtil.formatCountdown(remaining)));
                 }
             }
-            case COOLDOWN -> player.sendMessage(PREFIX + ColorUtil.colorize(
-                    "&fОжидание следующего голосования..."));
+            case COOLDOWN -> {
+                long secs = orchestrator.getCooldownRemainingSeconds();
+                player.sendMessage(PREFIX + ColorUtil.colorize(
+                        "&fГолосование будет доступно через &e" + secs + " сек&f."));
+            }
         }
     }
 

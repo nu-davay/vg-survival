@@ -18,7 +18,7 @@ import ru.vgsurvival.util.TimeUtil;
  *   %vgs_event%           — display name of the running event, or "—"
  *   %vgs_event_id%        — raw event id, or empty string
  *   %vgs_event_timer%     — remaining time as MM:SS, or "—"
- *   %vgs_event_phase%     — orchestrator phase (IDLE / VOTING / PREPARING / RUNNING / COOLDOWN)
+ *   %vgs_event_phase%     — orchestrator phase (IDLE / PREPARING / RUNNING / COOLDOWN)
  * </pre>
  */
 public final class VGSPapiExpansion extends PlaceholderExpansion {

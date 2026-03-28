@@ -1,26 +1,23 @@
 package ru.vgsurvival.core.voting;
 
 import ru.vgsurvival.api.voting.VoteOption;
-import ru.vgsurvival.api.voting.VotingState;
 
-import java.util.Collections;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * State machine for a single voting round.
+ * Holds the current voting state — always open, no state machine.
  *
- * <pre>
- *   IDLE ──open()──▶ OPEN ──close()──▶ CLOSED
- * </pre>
+ * Voting is permanent while the orchestrator is in IDLE phase.
+ * Votes from offline players are removed on quit; threshold is checked after each vote.
  *
  * Thread-safety: all calls must be made on the main server thread.
  */
 public final class VotingSession {
 
-    private VotingState state = VotingState.IDLE;
     private List<VoteOption> options = List.of();
 
     /** playerId → eventId; preserves insertion order for reproducible tie-breaking. */
@@ -28,26 +25,18 @@ public final class VotingSession {
 
     // -------------------------------------------------------------------------
 
-    /**
-     * Transition IDLE → OPEN and set the available options.
-     *
-     * @throws IllegalStateException if not currently IDLE
-     */
-    public void open(List<VoteOption> options) {
-        requireState(VotingState.IDLE, "open");
+    /** Set the available options for this voting session. */
+    public void setOptions(List<VoteOption> options) {
         this.options = List.copyOf(options);
-        this.state   = VotingState.OPEN;
     }
 
     /**
      * Cast (or attempt to cast) a vote for {@code eventId}.
      *
      * @return {@code true} if the vote was accepted;
-     *         {@code false} if the session is not OPEN, the player already voted,
-     *         or {@code eventId} is not on the ballot
+     *         {@code false} if the player already voted or {@code eventId} is not on the ballot
      */
     public boolean castVote(UUID playerId, String eventId) {
-        if (state != VotingState.OPEN) return false;
         if (votes.containsKey(playerId)) return false;
         boolean valid = options.stream().anyMatch(o -> o.eventId().equals(eventId));
         if (!valid) return false;
@@ -55,48 +44,65 @@ public final class VotingSession {
         return true;
     }
 
+    /** Remove a single player's vote (e.g., on disconnect). */
+    public void removeVote(UUID playerId) {
+        votes.remove(playerId);
+    }
+
+    /** Prune votes from players whose UUIDs are not in {@code onlineIds}. */
+    public void removeOfflineVotes(Collection<UUID> onlineIds) {
+        votes.keySet().retainAll(onlineIds);
+    }
+
     /**
-     * Transition OPEN → CLOSED and return the voting result.
+     * Check if any option has reached the vote threshold.
      *
-     * @throws IllegalStateException if not currently OPEN
+     * @param required minimum votes needed to win
+     * @return the winning eventId (highest count ≥ required), or {@code null} if threshold not met
      */
-    public VotingResult close() {
-        requireState(VotingState.OPEN, "close");
-        state = VotingState.CLOSED;
+    public String checkThreshold(int required) {
+        final int threshold = required <= 0 ? 1 : required;
+        Map<String, Integer> counts = buildCounts();
+        return counts.entrySet().stream()
+                .filter(e -> e.getValue() >= threshold)
+                .max(Map.Entry.comparingByValue())
+                .map(Map.Entry::getKey)
+                .orElse(null);
+    }
 
-        // Initialize counts to zero for every option
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        for (VoteOption opt : options) counts.put(opt.eventId(), 0);
-        for (String eventId : votes.values()) counts.merge(eventId, 1, Integer::sum);
-
-        // Winner = option with most votes; null if no votes were cast
-        String winner = counts.entrySet().stream()
+    /**
+     * Returns the eventId with the most votes regardless of threshold,
+     * or {@code null} if no votes have been cast.
+     */
+    public String getLeader() {
+        return buildCounts().entrySet().stream()
                 .max(Map.Entry.comparingByValue())
                 .filter(e -> e.getValue() > 0)
                 .map(Map.Entry::getKey)
                 .orElse(null);
+    }
 
-        return new VotingResult(winner, Collections.unmodifiableMap(counts), votes.size());
+    /** Clear all votes but keep the options (for reuse after cooldown). */
+    public void reset() {
+        votes.clear();
     }
 
     // -------------------------------------------------------------------------
 
-    public boolean     hasVoted(UUID playerId) { return votes.containsKey(playerId); }
-    public VotingState getState()              { return state; }
-    public List<VoteOption> getOptions()       { return options; }
+    public boolean          hasVoted(UUID playerId) { return votes.containsKey(playerId); }
+    public List<VoteOption> getOptions()            { return options; }
+    public int              getTotalVotes()         { return votes.size(); }
 
     public int getVoteCount(String eventId) {
         return (int) votes.values().stream().filter(eventId::equals).count();
     }
 
-    public int getTotalVotes() { return votes.size(); }
-
     // -------------------------------------------------------------------------
 
-    private void requireState(VotingState expected, String operation) {
-        if (state != expected) {
-            throw new IllegalStateException(
-                    "VotingSession." + operation + "() requires state " + expected + " but was " + state);
-        }
+    private Map<String, Integer> buildCounts() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (VoteOption opt : options) counts.put(opt.eventId(), 0);
+        for (String v : votes.values()) counts.merge(v, 1, Integer::sum);
+        return counts;
     }
 }

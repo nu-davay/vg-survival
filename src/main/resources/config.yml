@@ -17,22 +17,21 @@ events:
 
   # ── Voting window ────────────────────────────────────────────────────────────
   voting:
-    # How many seconds players have to vote
+    # How many seconds players have to vote once voting is opened
     duration-seconds: 60
 
     # How many event options to show in the voting menu (max = registered events)
     options-count: 3
 
-    # Gap in seconds between the end of one event (or skipped vote) and the next voting window
-    cooldown-between-events-seconds: 300
+    # Fraction of online players that must vote for one event to launch it (0.0–1.0)
+    threshold-percent: 0.5
+
+    # Cooldown in seconds after an event ends before voting resets and becomes available again
+    cooldown-between-events-seconds: 30
 
     messages:
-      announce-open:    "&8[&6Ивенты&8] &fГолосование за следующий ивент открыто! &e/event vote"
       announce-result:  "&8[&6Ивенты&8] &fПобедил: &a{event} &f(&a{votes} голосов&f)"
       no-eligible:      "&8[&6Ивенты&8] &7Нет доступных ивентов. Следующий цикл скоро."
-
-  # Delay in seconds before the very first voting window after server start
-  initial-delay-seconds: 30
 
   # ── Judgment Hour ────────────────────────────────────────────────────────────
   judgment-hour:
