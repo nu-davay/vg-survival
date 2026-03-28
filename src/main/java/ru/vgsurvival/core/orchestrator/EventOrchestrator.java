@@ -129,6 +129,41 @@ public final class EventOrchestrator {
     }
 
     /**
+     * Refresh voting session options based on current online count and cooldowns.
+     * Preserves existing votes for events still on the ballot.
+     * Call this before opening the voting menu so eligibility is always up-to-date.
+     */
+    public void refreshVotingSession() {
+        if (phase != OrchestratorPhase.IDLE) return;
+        int online = Bukkit.getOnlinePlayers().size();
+        List<GameEvent> eligible = registry.getEligible(online, lastEventId);
+
+        if (eligible.isEmpty()) {
+            currentVoting = null;
+            return;
+        }
+
+        int optCount = plugin.getConfig().getInt("events.voting.options-count", 3);
+
+        if (currentVoting == null) {
+            // No session yet — create fresh
+            initVotingSession();
+            return;
+        }
+
+        // Update options, keeping existing votes intact
+        List<GameEvent> options = pickRandom(eligible, optCount);
+        List<VoteOption> voteOptions = options.stream()
+                .map(e -> new VoteOption(
+                        e.getMeta().getId(),
+                        e.getMeta().getDisplayName(),
+                        e.getMeta().getDescription(),
+                        e.getMeta().getIcon()))
+                .toList();
+        currentVoting.refreshOptions(voteOptions);
+    }
+
+    /**
      * Remove a player's vote (called when they disconnect).
      * Does NOT re-check the threshold — only vote casts trigger launches.
      */

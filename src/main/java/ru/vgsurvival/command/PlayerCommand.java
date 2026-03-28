@@ -91,6 +91,7 @@ public final class PlayerCommand implements CommandExecutor, TabCompleter {
 
         switch (phase) {
             case IDLE -> {
+                orchestrator.refreshVotingSession();
                 VotingSession session = orchestrator.getCurrentVoting();
                 if (session == null || session.getOptions().isEmpty()) {
                     player.sendMessage(PREFIX + ColorUtil.colorize(

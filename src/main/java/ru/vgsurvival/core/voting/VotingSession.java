@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -80,6 +81,18 @@ public final class VotingSession {
                 .filter(e -> e.getValue() > 0)
                 .map(Map.Entry::getKey)
                 .orElse(null);
+    }
+
+    /**
+     * Update the available options without clearing votes.
+     * Votes for events no longer on the ballot are removed.
+     */
+    public void refreshOptions(List<VoteOption> newOptions) {
+        this.options = List.copyOf(newOptions);
+        Set<String> validIds = newOptions.stream()
+                .map(VoteOption::eventId)
+                .collect(java.util.stream.Collectors.toSet());
+        votes.entrySet().removeIf(e -> !validIds.contains(e.getValue()));
     }
 
     /** Clear all votes but keep the options (for reuse after cooldown). */
