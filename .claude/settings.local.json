@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./gradlew jar:*)",
+      "Bash(gradle --version:*)",
+      "Bash(java:*)",
+      "Bash(GRADLE_BIN=\"/c/Users/user/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle\")",
+      "Bash(\"$GRADLE_BIN\" wrapper --gradle-version 8.13 -p /c/Projects/Minecraft/vg-survival)",
+      "Bash(git init:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(grep -E \"\\\\.\\(java|yml|yaml|properties\\)$\")",
+      "Bash(./gradlew shadowJar)",
+      "Bash(gradlew.bat shadowJar)",
+      "Bash(echo \"EXIT:$?\")",
+      "Bash(sh gradlew:*)"
+    ]
+  }
+}

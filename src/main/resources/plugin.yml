@@ -2,10 +2,25 @@ name: VGSurvival
 version: '${version}'
 main: ru.vgsurvival.VGSurvivalPlugin
 api-version: '1.20'
-description: VG Survival - universal survival server plugin
+description: VG Survival - event-driven survival server plugin
 
 depend:
   - WorldGuard
 
 softdepend:
   - CMI
+  - PlaceholderAPI
+
+commands:
+  vgevent:
+    description: Admin event engine management
+    permission: vgsurvival.admin
+    usage: /vgevent <status|list|start|stop|vote|cooldown|history>
+  event:
+    description: Player event interaction
+    usage: /event <vote|status>
+
+permissions:
+  vgsurvival.admin:
+    description: Access to /vgevent admin commands
+    default: op

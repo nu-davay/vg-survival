@@ -1,5 +1,6 @@
 plugins {
     id 'java'
+    id 'com.github.johnrengelman.shadow' version '8.1.1'
 }
 
 group = 'ru.vgsurvival'
@@ -9,11 +10,17 @@ repositories {
     mavenCentral()
     maven { url = 'https://repo.papermc.io/repository/maven-public/' }
     maven { url = 'https://maven.enginehub.org/repo/' }
+    maven { url = 'https://repo.extendedclip.com/content/repositories/placeholderapi/' }
 }
 
 dependencies {
     compileOnly 'io.papermc.paper:paper-api:1.20.1-R0.1-SNAPSHOT'
     compileOnly 'com.sk89q.worldguard:worldguard-bukkit:7.0.9'
+    compileOnly 'me.clip:placeholderapi:2.11.5'
+
+    // MySQL connection pool (HikariCP) + JDBC driver
+    implementation 'com.zaxxer:HikariCP:5.1.0'
+    implementation 'com.mysql:mysql-connector-j:8.3.0'
 }
 
 java {
@@ -35,6 +42,11 @@ processResources {
     }
 }
 
-jar {
+shadowJar {
     archiveFileName = "${rootProject.name}-${version}.jar"
+    relocate 'com.zaxxer.hikari', 'ru.vgsurvival.libs.hikari'
+    relocate 'com.mysql',         'ru.vgsurvival.libs.mysql'
 }
+
+build.dependsOn shadowJar
+jar.enabled = false

@@ -1,13 +1,171 @@
-judgment-hour:
-  enabled: true
-  # Время начала в формате HH:mm
-  start-time: "20:00"
-  # Длительность в минутах
-  duration-minutes: 60
-  # Часовой пояс (например: Europe/Moscow, UTC, Europe/Kiev)
-  timezone: "Europe/Moscow"
-  messages:
-    announce-5min: "&8[&c&lСудный час&8] &fНачнётся через &c5 минут&f!"
-    announce-1min: "&8[&c&lСудный час&8] &fНачнётся через &c1 минуту&f!"
-    announce-start: "&4&l[СУДНЫЙ ЧАС] &cНАЧАЛСЯ! PVP включён во всех регионах!"
-    announce-end: "&8[&a&lСудный час&8] &fЗакончился. PVP отключён во всех регионах."
+# ── MySQL Database ────────────────────────────────────────────────────────────
+database:
+  host:     localhost
+  port:     3306
+  name:     vgsurvival
+  user:     root
+  password: ""
+
+  pool:
+    max-size:           10
+    min-idle:            2
+    connection-timeout: 30000
+    idle-timeout:       600000
+    max-lifetime:       1800000
+
+events:
+
+  # ── Voting window ────────────────────────────────────────────────────────────
+  voting:
+    # How many seconds players have to vote
+    duration-seconds: 60
+
+    # How many event options to show in the voting menu (max = registered events)
+    options-count: 3
+
+    # Gap in seconds between the end of one event (or skipped vote) and the next voting window
+    cooldown-between-events-seconds: 300
+
+    messages:
+      announce-open:    "&8[&6Ивенты&8] &fГолосование за следующий ивент открыто! &e/event vote"
+      announce-result:  "&8[&6Ивенты&8] &fПобедил: &a{event} &f(&a{votes} голосов&f)"
+      no-eligible:      "&8[&6Ивенты&8] &7Нет доступных ивентов. Следующий цикл скоро."
+
+  # Delay in seconds before the very first voting window after server start
+  initial-delay-seconds: 30
+
+  # ── Judgment Hour ────────────────────────────────────────────────────────────
+  judgment-hour:
+    enabled: true
+
+    # Display info (supports & color codes)
+    display-name: "&c&lСудный час"
+    description: "&7PVP включается в зонах ивента"
+    icon: IRON_SWORD
+
+    # WorldGuard region IDs where PvP is enabled and shards are earned.
+    # Leave empty to affect ALL regions (not recommended).
+    regions:
+      - "warzone"
+      - "pvp_arena"
+
+    # Require this many online players for the event to appear in voting
+    min-players: 0
+
+    # Seconds of countdown before the event goes live (announce-prepare is sent here)
+    prepare-seconds: 30
+
+    # How long the event stays active
+    active-minutes: 60
+
+    # How long this event is excluded from voting after it finishes
+    cooldown-hours: 2
+
+    # Whether this event can run twice in a row
+    consecutive: false
+
+    # ── Shard (осколок) rewards ──────────────────────────────────────────────
+    shards:
+      # Earned for every full minute spent inside an active region
+      per-minute-in-region: 1
+
+      # Earned for killing another player (subject to anti-farm rules)
+      per-kill: 6
+
+      # Lost on death (always applied regardless of anti-farm)
+      on-death: 3
+
+    # ── Anti-farm thresholds (minutes) ───────────────────────────────────────
+    # These are hard-coded in KillTracker but documented here for reference:
+    #   < 5 min since last kill of same player  → no reward
+    #   5–15 min since last kill of same player → 50% reward
+    #   > 15 min OR first kill                  → full reward
+    #   consecutive kill of same player         → no reward (checked first)
+
+    # ── Top-place rewards ────────────────────────────────────────────────────
+    # Commands executed as console for top-3 players. {player} = player name.
+    # Leave empty to disable a place.
+    top-rewards:
+      1: ""
+      2: ""
+      3: ""
+
+    messages:
+      announce-prepare: "&8[&c&lСудный час&8] &fНачнётся через &c30 секунд&f! Готовьтесь!"
+      announce-start:   "&4&l[СУДНЫЙ ЧАС] &cНАЧАЛСЯ! PVP включён! Убивайте — зарабатывайте &6⬡ осколки&c!"
+      announce-end:     "&8[&a&lСудный час&8] &fЗакончился. PVP отключён. Итоги ниже:"
+
+  # ── End Control (FFA) ────────────────────────────────────────────────────────
+  end-control:
+    enabled: true
+
+    # Display info (supports & color codes)
+    display-name: "&5&lКонтроль Энда"
+    description: "&7Удерживайте зону в Энде и зарабатывайте осколки"
+    icon: END_CRYSTAL
+
+    # Require this many online players for the event to appear in voting
+    min-players: 3
+
+    # Seconds of countdown before the event goes live
+    prepare-seconds: 30
+
+    # How long the event stays active
+    active-minutes: 15
+
+    # How long this event is excluded from voting after it finishes
+    cooldown-hours: 1
+
+    # Whether this event can run twice in a row
+    consecutive: false
+
+    # ── Zone location ─────────────────────────────────────────────────────────
+    zone:
+      # Name of the End world
+      world: "world_the_end"
+      # Center coordinates of the control zone
+      x: 0.0
+      y: 64.0
+      z: 0.0
+      # Radius in blocks (horizontal circle)
+      radius: 20.0
+
+    # ── Scoring ───────────────────────────────────────────────────────────────
+    # Minimum number of eligible players required in the zone before points are awarded
+    min-zone-participants: 2
+
+    # Base shards awarded per scoring cycle to each eligible player in the zone.
+    # When multiple players are present: each gets max(1, base / n).
+    points-per-cycle: 5
+
+    # How often (in seconds) the scoring check runs
+    score-interval-seconds: 30
+
+    # ── Kill bonuses ──────────────────────────────────────────────────────────
+    # Base shard bonus for killing a player inside the zone
+    kill-bonus: 8
+
+    # Multipliers applied at the given kill-streak thresholds (streak >= N)
+    streak-2-multiplier: 1.5
+    streak-3-multiplier: 2.0
+
+    # ── Anti-AFK gate ─────────────────────────────────────────────────────────
+    # Seconds since last movement or combat before a player is considered AFK
+    activity-timeout-seconds: 30
+
+    # Seconds after death before a player may earn zone points again
+    death-cooldown-seconds: 15
+
+    # ── Top-place rewards ────────────────────────────────────────────────────
+    top-rewards:
+      1: ""
+      2: ""
+      3: ""
+
+    messages:
+      announce-prepare: "&8[&5&l★ Контроль Энда&8] &fНачнётся через &530 секунд&f! Летите в Энд!"
+      announce-start:   "&5&l[КОНТРОЛЬ ЭНДА] &dНАЧАЛСЯ! Захватите зону и зарабатывайте &6⬡ осколки&d!"
+      announce-end:     "&8[&a&l★ Контроль Энда&8] &fЗакончился. Итоги:"
+      enter-zone:       "&8[&5★&8] &dВы вошли в зону контроля!"
+      exit-zone:        "&8[&5★&8] &7Вы покинули зону контроля."
+      death-cooldown:   "&8[&5★&8] &cВы на восстановлении после смерти. Осталось: &f{seconds}с"
