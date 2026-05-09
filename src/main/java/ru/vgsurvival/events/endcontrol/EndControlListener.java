@@ -91,8 +91,10 @@ public final class EndControlListener implements Listener {
         Player victim = event.getEntity();
         Player killer = victim.getKiller();
 
-        // Capture zone membership BEFORE removing victim
-        boolean victimWasInZone = inZone.contains(victim.getUniqueId());
+        // Check physical location — inZone excludes players on death cooldown,
+        // but kill bonus should fire whenever the victim is physically in the zone
+        boolean victimWasInZone = inZone.contains(victim.getUniqueId())
+                || isInZone(victim.getLocation());
 
         // Record death — resets zone eligibility for cooldown duration
         deathCooldown.recordDeath(victim.getUniqueId());

@@ -409,20 +409,27 @@ public final class EndControlEvent implements GameEvent {
     }
 
     private static final Particle.DustOptions ZONE_DUST =
-            new Particle.DustOptions(Color.fromRGB(154, 108, 196), 0.8f);
+            new Particle.DustOptions(Color.fromRGB(154, 108, 196), 1.5f);
 
     private void drawZoneParticles(Location center) {
         World world = center.getWorld();
         if (world == null) return;
 
-        int    points = 48;
-        double y      = center.getY() + 1.2;
+        // One point per block of circumference — no visible gaps
+        int points = (int) Math.ceil(2 * Math.PI * zoneRadius);
         for (int i = 0; i < points; i++) {
             double angle = 2 * Math.PI * i / points;
             double x     = center.getX() + zoneRadius * Math.cos(angle);
             double z     = center.getZ() + zoneRadius * Math.sin(angle);
+
+            // Match actual ground height (same logic as ZoneBorderMarker)
+            int bx = (int) Math.floor(x);
+            int bz = (int) Math.floor(z);
+            org.bukkit.block.Block surface = world.getHighestBlockAt(bx, bz);
+            double y = surface.getY() + 1.1;
+
             world.spawnParticle(Particle.REDSTONE,
-                    new Location(world, x, y, z), 1, 0, 0.15, 0, 0, ZONE_DUST);
+                    new Location(world, x, y, z), 2, 0, 0.1, 0, 0, ZONE_DUST);
         }
     }
 
